@@ -720,6 +720,42 @@ def test_lfric_time_callback_forecast_reference_time(slammed_lfric_cube):
     assert all(ref_time_coord.points == [455832])
 
 
+@pytest.mark.parametrize("time_origin", ["17-JUL-2025:00:00:00", "2025-07-17T00:00:00"])
+def test_lfric_time_callback_parses_time_origin(time_origin):
+    """Use the explicit forecast origin, not the coordinate unit epoch."""
+    time = iris.coords.DimCoord(
+        [0, 1],
+        standard_name="time",
+        units="hours since 2025-07-17 02:00:00",
+        attributes={"time_origin": time_origin},
+    )
+    cube = iris.cube.Cube([0, 1], dim_coords_and_dims=[(time, 0)])
+
+    read._lfric_time_callback(cube)
+
+    ref_time = cube.coord("forecast_reference_time")
+    assert ref_time.units.num2date(ref_time.points[0]) == datetime.datetime(2025, 7, 17)
+    np.testing.assert_array_equal(cube.coord("forecast_period").points, [2, 3])
+
+
+@pytest.mark.parametrize("time_origin", ["31-JUN-2025:00:00:00", "not a date", None])
+def test_lfric_time_callback_skips_invalid_time_origin(time_origin, caplog):
+    """Leave unknown forecast metadata unset without losing a readable cube."""
+    time = iris.coords.DimCoord(
+        [0, 1],
+        standard_name="time",
+        units="hours since 2025-07-17 02:00:00",
+        attributes={"time_origin": time_origin},
+    )
+    cube = iris.cube.Cube([0, 1], dim_coords_and_dims=[(time, 0)])
+
+    read._lfric_time_callback(cube)
+
+    assert not cube.coords("forecast_reference_time")
+    assert not cube.coords("forecast_period")
+    assert "Invalid time_origin" in caplog.text
+
+
 def test_lfric_time_callback_forecast_period(slammed_lfric_cube):
     """Check that read callback creates an appropriate forecast_period dimension."""
     slammed_lfric_cube.remove_coord("forecast_period")

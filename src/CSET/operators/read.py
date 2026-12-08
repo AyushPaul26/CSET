@@ -20,6 +20,7 @@ import functools
 import glob
 import itertools
 import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -1164,6 +1165,33 @@ def _proleptic_gregorian_fix(cube: iris.cube.Cube):
         pass
 
 
+def _parse_time_origin(value: str) -> datetime.datetime:
+    """Parse an ISO or Unified Model forecast origin."""
+    match = re.fullmatch(
+        r"([0-9]{2})-([a-zA-Z]{3})-([0-9]{4}):([0-9]{2}:[0-9]{2}:[0-9]{2})", value
+    )
+    if match:
+        day, month_name, year, time = match.groups()
+        # UM writes English month abbreviations regardless of the reader's locale.
+        months = [
+            "JAN",
+            "FEB",
+            "MAR",
+            "APR",
+            "MAY",
+            "JUN",
+            "JUL",
+            "AUG",
+            "SEP",
+            "OCT",
+            "NOV",
+            "DEC",
+        ]
+        month = months.index(month_name.upper()) + 1
+        value = f"{year}-{month:02d}-{day}T{time}"
+    return datetime.datetime.fromisoformat(value)
+
+
 def _lfric_time_callback(cube: iris.cube.Cube):
     """Fix time coordinate metadata if missing dimensions.
 
@@ -1189,21 +1217,28 @@ def _lfric_time_callback(cube: iris.cube.Cube):
 
         if not cube.coords("forecast_reference_time"):
             try:
-                init_time = datetime.datetime.fromisoformat(
-                    tcoord.attributes["time_origin"]
-                )
-                frt_point = tcoord.units.date2num(init_time)
-                frt_coord = iris.coords.AuxCoord(
-                    frt_point,
-                    units=tcoord.units,
-                    standard_name="forecast_reference_time",
-                    long_name="forecast_reference_time",
-                )
-                cube.add_aux_coord(frt_coord)
+                time_origin = tcoord.attributes["time_origin"]
             except KeyError:
                 logger.warning(
                     "Cannot find forecast_reference_time, but no `time_origin` attribute to construct it from."
                 )
+            else:
+                try:
+                    init_time = _parse_time_origin(time_origin)
+                except (TypeError, ValueError):
+                    logger.warning(
+                        "Invalid time_origin for forecast_reference_time: %r",
+                        time_origin,
+                    )
+                else:
+                    frt_point = tcoord.units.date2num(init_time)
+                    frt_coord = iris.coords.AuxCoord(
+                        frt_point,
+                        units=tcoord.units,
+                        standard_name="forecast_reference_time",
+                        long_name="forecast_reference_time",
+                    )
+                    cube.add_aux_coord(frt_coord)
 
         # Construct forecast_period axis (forecast lead time) if it doesn't exist.
         if not cube.coords("forecast_period"):
